@@ -104,7 +104,11 @@ pub fn migrate_rests(input: &str, output: &str) -> Result<(), Box<dyn Error>> {
         _ => return Err("Select a .sw or .swa file to convert".into()),
     };
     let mut file = File::options().create_new(true).write(true).open(output)?;
-    file.write_all(&bytes)?;
+    if let Err(error) = file.write_all(&bytes) {
+        drop(file);
+        let _ = fs::remove_file(output);
+        return Err(error.into());
+    }
     println!("Wrote migrated copy to {output}");
     Ok(())
 }
