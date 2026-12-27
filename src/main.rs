@@ -7,6 +7,7 @@
 //!   songwalker_cli detect-pitch <preset.json|directory> [--recursive]
 //!   songwalker_cli tune <preset.json|directory> [--apply] [--recursive] [--threshold <cents>]
 
+mod archive_audio;
 mod live;
 mod song_archive;
 
@@ -171,9 +172,8 @@ fn cmd_ast(path: &str) {
 }
 
 fn cmd_render(input: &str, output: &str) {
-    let result = SongPackage::compile(&read_source(input))
-        .map_err(|error| error.into())
-        .and_then(|package| render_score(package, output));
+    let result = live::load_audio(input, 44_100)
+        .and_then(|(package, engine)| render_score_with_engine(package, engine, output));
     if let Err(error) = result {
         eprintln!("Render: {error}");
         process::exit(1);
@@ -196,13 +196,18 @@ fn render_score(package: SongPackage, output: &str) -> Result<(), Box<dyn std::e
         return Err("This CLI render path needs a self-contained oscillator score".into());
     }
 
+    render_score_with_engine(package, dsp::engine::AudioEngine::new(44_100.0), output)
+}
+
+fn render_score_with_engine(
+    package: SongPackage, engine: dsp::engine::AudioEngine, output: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: 44_100,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let engine = dsp::engine::AudioEngine::new(spec.sample_rate.into());
     let mut cursor = engine.render_cursor(package.score());
     let mut writer = hound::WavWriter::create(output, spec)?;
     let mut buffer = [0.0; 2_048];

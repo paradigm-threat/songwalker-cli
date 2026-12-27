@@ -536,8 +536,10 @@ dependencies = [
  "minimp3",
  "serde",
  "serde_json",
+ "sha2",
  "songwalker_core",
  "tiny_http",
+ "url",
  "walkdir",
 ]
 

@@ -11,29 +11,33 @@ use std::{
 const RATE: u32 = 44_100;
 const BLOCK: usize = 1_024;
 
-fn read_score(path: &str) -> Result<SongPackage, Box<dyn Error>> {
+pub fn load_audio(path: &str, rate: u32) -> Result<(SongPackage, AudioEngine), Box<dyn Error>> {
     let extension = path.to_ascii_lowercase();
     if extension.ends_with(".swa") {
         let archive = crate::song_archive::read(path)?;
-        return Ok(SongPackage::compile(&archive.playback_source(None)?)?);
+        let score = SongPackage::compile(&archive.playback_source(None)?)?;
+        let engine = crate::archive_audio::prepare(&archive, &score, rate)?;
+        return Ok((score, engine));
     }
     let file = File::open(path)?;
-    if extension.ends_with(".sw") {
+    let score = if extension.ends_with(".json") {
+        SongPackage::read(file)?
+    } else {
         let mut source = String::new();
         file.take(256 * 1024 + 1).read_to_string(&mut source)?;
-        return Ok(SongPackage::compile(&source)?);
+        SongPackage::compile(&source)?
+    };
+    if !score.required_presets().is_empty() {
+        return Err("Use an archive with pinned embedded samples for native preset playback".into());
     }
-    Ok(SongPackage::read(file)?)
+    Ok((score, AudioEngine::new(f64::from(rate))))
 }
 
 pub fn command(args: &[String]) -> Result<(), Box<dyn Error>> {
     let [mode, input, arguments @ ..] = args else {
         return Err("Expected a .sw, .swa, or compiled score path".into());
     };
-    let score = read_score(input)?;
-    if !score.required_presets().is_empty() {
-        return Err("Native PCM streaming requires a self-contained oscillator score".into());
-    }
+    let (score, engine) = load_audio(input, RATE)?;
     if mode == "serve" {
         let (bind, root, held) = match arguments {
             [] => ("127.0.0.1:48719", None, None),
@@ -45,9 +49,8 @@ pub fn command(args: &[String]) -> Result<(), Box<dyn Error>> {
         let cues = root
             .map(|track| songwalker_core::cues::timeline(&score, track, held))
             .transpose()?;
-        return serve(score, bind, cues);
+        return serve(score, engine, bind, cues);
     }
-    let engine = AudioEngine::new(f64::from(RATE));
     let mut cursor = engine.render_cursor(score.score());
     match (mode.as_str(), arguments) {
         ("describe", []) => {
@@ -204,6 +207,7 @@ fn header(name: &str, value: &str) -> tiny_http::Header {
 
 fn serve(
     score: SongPackage,
+    engine: AudioEngine,
     address: &str,
     cues: Option<songwalker_core::cues::Timeline>,
 ) -> Result<(), Box<dyn Error>> {
@@ -220,7 +224,6 @@ fn serve(
     let url = format!("http://{bound}");
     println!("{url}/playlist.m3u");
 
-    let engine = AudioEngine::new(f64::from(RATE));
     let frames = engine.render_cursor(score.score()).remaining();
     if frames == 0 {
         return Err("The score has no playable audio".into());
