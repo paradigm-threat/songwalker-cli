@@ -7,7 +7,9 @@
 //!   songwalker_cli detect-pitch <preset.json|directory> [--recursive]
 //!   songwalker_cli tune <preset.json|directory> [--apply] [--recursive] [--threshold <cents>]
 
-use songwalker_core::{compiler, dsp, parse};
+mod live;
+
+use songwalker_core::{compiler, dsp, package::SongPackage, parse};
 use std::env;
 use std::fs;
 
@@ -37,6 +39,27 @@ fn main() {
                 process::exit(1);
             }
             cmd_ast(&args[2]);
+        }
+        "pack" | "render-package" => {
+            if args.len() != 4 {
+                print_usage(&args[0]);
+                process::exit(1);
+            }
+            let result = if args[1] == "pack" {
+                pack(&args[2], &args[3])
+            } else {
+                render_package(&args[2], &args[3])
+            };
+            if let Err(error) = result {
+                eprintln!("{}: {error}", args[1]);
+                process::exit(1);
+            }
+        }
+        "describe" | "stream-pcm" | "serve" => {
+            if let Err(error) = live::command(&args[1..]) {
+                eprintln!("{}: {error}", args[1]);
+                process::exit(1);
+            }
         }
         "detect-pitch" => {
             tuner_cli::cmd_detect_pitch(&args[2..]);
@@ -71,6 +94,12 @@ fn print_usage(program: &str) {
     eprintln!("  {program} <input.sw> [output.wav]           Render to WAV");
     eprintln!("  {program} --check <input.sw>                Check syntax only");
     eprintln!("  {program} --ast <input.sw>                  Print AST");
+    eprintln!("  {program} pack <input.sw> <score.json>       Package a finite score");
+    eprintln!("  {program} render-package <score.json> <output.wav>");
+    eprintln!("  {program} describe <score.json|song.sw>");
+    eprintln!("  {program} stream-pcm <score.json|song.sw> [frame] [count]");
+    eprintln!("  {program} serve <score.json|song.sw> [127.0.0.1:48719 [chord-track [held-track]]]");
+
     eprintln!();
     eprintln!("Preset tuning:");
     eprintln!("  {program} detect-pitch <path> [--recursive]");
@@ -135,46 +164,49 @@ fn cmd_ast(path: &str) {
 }
 
 fn cmd_render(input: &str, output: &str) {
-    let source = read_source(input);
+    let result = SongPackage::compile(&read_source(input))
+        .map_err(|error| error.into())
+        .and_then(|package| render_score(package, output));
+    if let Err(error) = result {
+        eprintln!("Render: {error}");
+        process::exit(1);
+    }
+}
 
-    // Parse
-    let program = match parse(&source) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Parse error: {e}");
-            process::exit(1);
-        }
+fn pack(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let package = SongPackage::compile(&read_source(input))?;
+    fs::write(output, package.to_bytes()?)?;
+    Ok(())
+}
+
+fn render_package(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let package = SongPackage::read(fs::File::open(input)?)?;
+    render_score(package, output)
+}
+
+fn render_score(package: SongPackage, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if !package.required_presets().is_empty() {
+        return Err("This CLI render path needs a self-contained oscillator score".into());
+    }
+
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44_100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
     };
-
-    // Compile
-    let event_list = match compiler::compile(&program) {
-        Ok(el) => el,
-        Err(e) => {
-            eprintln!("Compile error: {e}");
-            process::exit(1);
-        }
-    };
-
-    let sample_rate = 44100;
-    let total_beats = event_list.total_beats;
-    let num_events = event_list.events.len();
-
-    // Render to WAV
-    let wav_data = dsp::renderer::render_wav(&event_list, sample_rate);
-
-    // Write output
-    match fs::write(output, &wav_data) {
-        Ok(()) => {
-            let duration_sec = total_beats * 60.0 / 120.0; // default BPM for display
-            let size_kb = wav_data.len() / 1024;
-            println!("✓ Rendered '{input}' → '{output}'");
-            println!(
-                "  {num_events} events, {total_beats:.1} beats, ~{duration_sec:.1}s, {size_kb} KB",
-            );
-        }
-        Err(e) => {
-            eprintln!("Error writing '{output}': {e}");
-            process::exit(1);
+    let engine = dsp::engine::AudioEngine::new(spec.sample_rate.into());
+    let mut cursor = engine.render_cursor(package.score());
+    let mut writer = hound::WavWriter::create(output, spec)?;
+    let mut buffer = [0.0; 2_048];
+    while cursor.remaining() != 0 {
+        let count = cursor.render_into(&mut buffer);
+        for value in &buffer[..count] {
+            let sample = (value * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            writer.write_sample(sample)?;
+            writer.write_sample(sample)?;
         }
     }
+    writer.finalize()?;
+    Ok(())
 }
