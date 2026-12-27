@@ -42,4 +42,4 @@ Use `songwalker_cli pack-archive archive-project.json song.swa`. Paths in the pr
 }
 ```
 
-`--check`, `describe`, `stream-pcm`, and `serve` accept `.swa`. The native PCM routes currently support oscillator songs. The browser and JS SDK load sampled archives. For native Music use `serve` to expose an oscillator archive as a seekable audio URL on a private network.
+`--check`, `describe`, `stream-pcm`, and `serve` accept `.swa`. The native PCM routes support oscillator songs and pinned, embedded WAV presets. The browser and JS SDK also resolve linked assets. For native Music use `serve` to expose an archive as a seekable audio URL on a private network.
