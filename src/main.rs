@@ -42,13 +42,14 @@ fn main() {
             }
             cmd_ast(&args[2]);
         }
-        "pack" | "pack-archive" | "render-package" => {
+        "pack" | "pack-archive" | "render-package" | "migrate-rests" => {
             if args.len() != 4 {
                 print_usage(&args[0]);
                 process::exit(1);
             }
             let result = match args[1].as_str() {
                 "pack" => pack(&args[2], &args[3]),
+                "migrate-rests" => song_archive::migrate_rests(&args[2], &args[3]),
                 "pack-archive" => song_archive::pack(&args[2], &args[3]),
                 _ => render_package(&args[2], &args[3]),
             };
@@ -99,6 +100,7 @@ fn print_usage(program: &str) {
     eprintln!("  {program} pack <input.sw> <score.json>       Package a finite score");
     eprintln!("  {program} pack-archive <archive-project.json> <song.swa>");
     eprintln!("  {program} render-package <score.json> <output.wav>");
+    eprintln!("  {program} migrate-rests <input.sw|input.swa> <new-output>");
     eprintln!("  {program} describe <score.json|song.sw|song.swa>");
     eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
     eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");

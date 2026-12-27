@@ -2,7 +2,7 @@ use serde::Deserialize;
 use songwalker_core::archive::{Archive, Builder, PUBLISH_LIMIT};
 use std::error::Error;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 const MAX_ASSET: usize = 32 * 1024 * 1024;
@@ -79,4 +79,32 @@ pub fn read(path: &str) -> Result<Archive, Box<dyn Error>> {
         Path::new(path),
         PUBLISH_LIMIT - 1,
     )?)?)
+}
+
+pub fn migrate_rests(input: &str, output: &str) -> Result<(), Box<dyn Error>> {
+    let suffix = |path: &str| {
+        Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+    };
+    let extension = suffix(input);
+    if extension != suffix(output) {
+        return Err("Use the same .sw or .swa extension for the converted copy".into());
+    }
+    let bytes = match extension.as_deref() {
+        Some("sw") => {
+            let source = String::from_utf8(bounded_read(Path::new(input), 256 * 1024)?)?;
+            songwalker_core::migration::migrate_source(&source)?.into_bytes()
+        }
+        Some("swa") => songwalker_core::migration::migrate_archive(bounded_read(
+            Path::new(input),
+            PUBLISH_LIMIT - 1,
+        )?)?,
+        _ => return Err("Select a .sw or .swa file to convert".into()),
+    };
+    let mut file = File::options().create_new(true).write(true).open(output)?;
+    file.write_all(&bytes)?;
+    println!("Wrote migrated copy to {output}");
+    Ok(())
 }
