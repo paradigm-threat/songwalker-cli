@@ -12,8 +12,13 @@ const RATE: u32 = 44_100;
 const BLOCK: usize = 1_024;
 
 fn read_score(path: &str) -> Result<SongPackage, Box<dyn Error>> {
+    let extension = path.to_ascii_lowercase();
+    if extension.ends_with(".swa") {
+        let archive = crate::song_archive::read(path)?;
+        return Ok(SongPackage::compile(&archive.playback_source(None)?)?);
+    }
     let file = File::open(path)?;
-    if path.to_ascii_lowercase().ends_with(".sw") {
+    if extension.ends_with(".sw") {
         let mut source = String::new();
         file.take(256 * 1024 + 1).read_to_string(&mut source)?;
         return Ok(SongPackage::compile(&source)?);
@@ -23,7 +28,7 @@ fn read_score(path: &str) -> Result<SongPackage, Box<dyn Error>> {
 
 pub fn command(args: &[String]) -> Result<(), Box<dyn Error>> {
     let [mode, input, arguments @ ..] = args else {
-        return Err("Expected a .sw or compiled score path".into());
+        return Err("Expected a .sw, .swa, or compiled score path".into());
     };
     let score = read_score(input)?;
     if !score.required_presets().is_empty() {
