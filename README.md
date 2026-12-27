@@ -23,3 +23,23 @@ songwalker_cli serve still-water.sw 192.168.1.20:48719 floor common
 ```
 
 Open the printed `playlist.m3u` URL in Music. Use localhost for a player on the same computer or the host's private LAN IPv4 address for other devices. Optional track names supply chord-root and held-note cues for the Music screensaver. The CLI serves a finite, seekable WAV stream generated from the score. Published playback in browsers that enforce HTTPS needs an HTTPS source or the Songwalker editor's own streaming player.
+
+## Songwalker archives
+
+Use `songwalker_cli pack-archive archive-project.json song.swa`. Paths in the project file are relative to its directory. The entry and included source files stay in the archive. Specify the preset indexes, descriptors, and samples as assets. Use the reference from the song or the preset library for each asset. If an eligible archive would reach 5 MB, the packer moves the largest compressed assets with a supplied HTTPS link out of the archive.
+
+```json
+{
+  "entry": "song.sw",
+  "source_files": ["parts/intro.sw"],
+  "assets": [
+    {
+      "path": "samples/pad.wav",
+      "reference": "./samples/pad.wav",
+      "link": "https://music.example.org/samples/pad-v1.wav"
+    }
+  ]
+}
+```
+
+`--check`, `describe`, `stream-pcm`, and `serve` accept `.swa`. The native PCM routes currently support oscillator songs. The browser and JS SDK load sampled archives. For native Music use `serve` to expose an oscillator archive as a seekable audio URL on a private network.

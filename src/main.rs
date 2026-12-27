@@ -8,6 +8,7 @@
 //!   songwalker_cli tune <preset.json|directory> [--apply] [--recursive] [--threshold <cents>]
 
 mod live;
+mod song_archive;
 
 use songwalker_core::{compiler, dsp, package::SongPackage, parse};
 use std::env;
@@ -40,15 +41,15 @@ fn main() {
             }
             cmd_ast(&args[2]);
         }
-        "pack" | "render-package" => {
+        "pack" | "pack-archive" | "render-package" => {
             if args.len() != 4 {
                 print_usage(&args[0]);
                 process::exit(1);
             }
-            let result = if args[1] == "pack" {
-                pack(&args[2], &args[3])
-            } else {
-                render_package(&args[2], &args[3])
+            let result = match args[1].as_str() {
+                "pack" => pack(&args[2], &args[3]),
+                "pack-archive" => song_archive::pack(&args[2], &args[3]),
+                _ => render_package(&args[2], &args[3]),
             };
             if let Err(error) = result {
                 eprintln!("{}: {error}", args[1]);
@@ -95,10 +96,11 @@ fn print_usage(program: &str) {
     eprintln!("  {program} --check <input.sw>                Check syntax only");
     eprintln!("  {program} --ast <input.sw>                  Print AST");
     eprintln!("  {program} pack <input.sw> <score.json>       Package a finite score");
+    eprintln!("  {program} pack-archive <archive-project.json> <song.swa>");
     eprintln!("  {program} render-package <score.json> <output.wav>");
-    eprintln!("  {program} describe <score.json|song.sw>");
-    eprintln!("  {program} stream-pcm <score.json|song.sw> [frame] [count]");
-    eprintln!("  {program} serve <score.json|song.sw> [127.0.0.1:48719 [chord-track [held-track]]]");
+    eprintln!("  {program} describe <score.json|song.sw|song.swa>");
+    eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
+    eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");
 
     eprintln!();
     eprintln!("Preset tuning:");
@@ -114,7 +116,12 @@ fn print_usage(program: &str) {
 }
 
 fn read_source(path: &str) -> String {
-    match fs::read_to_string(path) {
+    let source = if path.to_ascii_lowercase().ends_with(".swa") {
+        song_archive::read(path).and_then(|archive| Ok(archive.playback_source(None)?))
+    } else {
+        fs::read_to_string(path).map_err(Into::into)
+    };
+    match source {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Error reading '{path}': {e}");
