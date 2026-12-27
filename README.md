@@ -43,3 +43,10 @@ Use `songwalker_cli pack-archive archive-project.json song.swa`. Paths in the pr
 ```
 
 `--check`, `describe`, `stream-pcm`, and `serve` accept `.swa`. The native PCM routes support oscillator songs and pinned, embedded WAV presets. The browser and JS SDK also resolve linked assets. For native Music use `serve` to expose an archive as a seekable audio URL on a private network.
+
+## Convert legacy rests
+
+`songwalker_cli migrate-rests old.sw new.sw` writes a new copy with standalone
+durations. For an archive, use `songwalker_cli migrate-rests old.swa new.swa`.
+The converter updates included Songwalker source files and keeps samples and
+links. Choose an output path that does not already exist.
