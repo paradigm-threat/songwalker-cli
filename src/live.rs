@@ -30,7 +30,28 @@ pub fn load_audio(path: &str, rate: u32) -> Result<(SongPackage, AudioEngine), B
     if !score.required_presets().is_empty() {
         return Err("Use an archive with pinned embedded samples for native preset playback".into());
     }
-    Ok((score, AudioEngine::new(f64::from(rate))))
+    let mut engine = AudioEngine::new(f64::from(rate));
+    prepare_chip_files(path, &score, &mut engine)?;
+    Ok((score, engine))
+}
+
+fn prepare_chip_files(song_path: &str, score: &SongPackage, engine: &mut AudioEngine) -> Result<(), Box<dyn Error>> {
+    let base = std::path::Path::new(song_path).parent().unwrap_or_else(|| std::path::Path::new("."));
+    for event in &score.score().events {
+        let songwalker_core::compiler::EventKind::Note { instrument, .. } = &event.kind else { continue };
+        let Some(settings) = &instrument.chip else { continue };
+        if songwalker_core::chip::file_bytes(&settings.file).is_some() {
+            continue;
+        }
+        let bytes = if settings.file.starts_with("https://") {
+            return Err(format!("Native playback needs the chip file '{}' beside the song or in an archive", settings.file).into());
+        } else {
+            std::fs::read(base.join(&settings.file))?
+        };
+        songwalker_core::chip::provide_file(&settings.file, bytes);
+    }
+    engine.prepare_chips(score.score())?;
+    Ok(())
 }
 
 pub fn command(args: &[String]) -> Result<(), Box<dyn Error>> {

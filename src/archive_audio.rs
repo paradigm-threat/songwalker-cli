@@ -86,6 +86,8 @@ struct Pitch {
     root_note: u8,
     #[serde(default)]
     fine_tune_cents: f64,
+    #[serde(default)]
+    fixed_pitch: bool,
 }
 #[derive(Deserialize)]
 struct Loop {
@@ -167,7 +169,59 @@ pub fn prepare(archive: &Archive, score: &SongPackage, rate: u32) -> Result<Audi
             CompositeInstrument::new_layer(vec![node], None),
         );
     }
+    prepare_archive_chips(archive, score, &mut engine, rate)?;
     Ok(engine)
+}
+
+fn prepare_archive_chips(archive: &Archive, score: &SongPackage, engine: &mut AudioEngine, _rate: u32) -> Result<(), String> {
+    for event in &score.score().events {
+        let songwalker_core::compiler::EventKind::Note { instrument, .. } = &event.kind else { continue };
+        let Some(settings) = &instrument.chip else { continue };
+        if songwalker_core::chip::file_bytes(&settings.file).is_some() {
+            continue;
+        }
+        let bytes = if let Ok(bytes) = archive.file(&settings.file) {
+            bytes
+        } else if let Some(file) = archive.manifest().files.iter().find(|file| file.reference.as_deref() == Some(settings.file.as_str()) || file.path == settings.file) {
+            archive.file(&file.path).or_else(|_| {
+                match &file.storage {
+                    songwalker_core::archive::Storage::External { url } => fetch_https(url, file.size, &file.sha256),
+                    _ => Err("Chip file is missing from the archive".into()),
+                }
+            })?
+        } else if settings.file.starts_with("https://") {
+            let file = archive.manifest().files.iter().find(|entry| matches!(&entry.storage, songwalker_core::archive::Storage::External { url } if url == &settings.file))
+                .ok_or_else(|| format!("Chip link '{}' is not pinned in the archive", settings.file))?;
+            fetch_https(&settings.file, file.size, &file.sha256)?
+        } else {
+            return Err(format!("Chip file '{}' is not in the archive", settings.file));
+        };
+        songwalker_core::chip::provide_file(&settings.file, bytes);
+    }
+    engine.prepare_chips(score.score())
+}
+
+fn fetch_https(url: &str, size: usize, digest: &str) -> Result<Vec<u8>, String> {
+    let response = reqwest_bytes(url)?;
+    if response.len() != size {
+        return Err("Linked chip file has the wrong size".into());
+    }
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(&response)) != digest.to_ascii_lowercase() {
+        return Err("Linked chip file failed its SHA-256 check".into());
+    }
+    Ok(response)
+}
+
+fn reqwest_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new("curl")
+        .args(["-fsSL", "--max-filesize", "5000000", url])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!("Could not download chip file {url}"));
+    }
+    Ok(output.stdout)
 }
 
 impl Assets<'_> {
@@ -356,6 +410,7 @@ impl Assets<'_> {
             key_range_high: high,
             root_note: zone.pitch.root_note,
             fine_tune_cents: zone.pitch.fine_tune_cents,
+            fixed_pitch: zone.pitch.fixed_pitch,
             sample_rate: spec.sample_rate,
             loop_start,
             loop_end,
