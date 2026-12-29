@@ -95,12 +95,15 @@ pub fn migrate_rests(input: &str, output: &str) -> Result<(), Box<dyn Error>> {
     let bytes = match extension.as_deref() {
         Some("sw") => {
             let source = String::from_utf8(bounded_read(Path::new(input), 256 * 1024)?)?;
-            songwalker_core::migration::migrate_source(&source)?.into_bytes()
+            songwalker_core::parse(&source)?;
+            source.into_bytes()
         }
-        Some("swa") => songwalker_core::migration::migrate_archive(bounded_read(
-            Path::new(input),
-            PUBLISH_LIMIT - 1,
-        )?)?,
+        Some("swa") => {
+            let archive = Archive::open(bounded_read(Path::new(input), PUBLISH_LIMIT - 1)?)?;
+            let source = archive.playback_source(None)?;
+            songwalker_core::parse(&source)?;
+            bounded_read(Path::new(input), PUBLISH_LIMIT - 1)?
+        }
         _ => return Err("Select a .sw or .swa file to convert".into()),
     };
     let mut file = File::options().create_new(true).write(true).open(output)?;
