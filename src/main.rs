@@ -10,6 +10,7 @@
 mod archive_audio;
 mod live;
 mod song_archive;
+mod spc;
 
 use songwalker_core::{compiler, dsp, package::SongPackage, parse};
 use std::env;
@@ -64,6 +65,33 @@ fn main() {
                 process::exit(1);
             }
         }
+        "convert-spc" => {
+            if args.len() < 4 {
+                eprintln!("Usage: {} convert-spc <input.spc|pack.rsn|pack.zip> <output.swa> [--seconds N]", args[0]);
+                process::exit(1);
+            }
+            let seconds = args.windows(2).find(|pair| pair[0] == "--seconds").and_then(|pair| pair[1].parse().ok());
+            match spc::convert::convert_path(std::path::Path::new(&args[2]), seconds) {
+                Ok(converted) => {
+                    if let Err(error) = fs::write(&args[3], &converted.archive) {
+                        eprintln!("convert-spc: {error}");
+                        process::exit(1);
+                    }
+                    println!("{}", serde_json::to_string_pretty(&converted.report).unwrap_or_default());
+                }
+                Err(error) => {
+                    eprintln!("convert-spc: {error}");
+                    process::exit(1);
+                }
+            }
+        }
+        "spc-serve" => {
+            let addr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:48721");
+            if let Err(error) = spc::api::serve(addr) {
+                eprintln!("spc-serve: {error}");
+                process::exit(1);
+            }
+        }
         "detect-pitch" => {
             tuner_cli::cmd_detect_pitch(&args[2..]);
         }
@@ -104,6 +132,8 @@ fn print_usage(program: &str) {
     eprintln!("  {program} describe <score.json|song.sw|song.swa>");
     eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
     eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");
+    eprintln!("  {program} convert-spc <input.spc|pack.rsn|pack.zip> <output.swa> [--seconds N]");
+    eprintln!("  {program} spc-serve [127.0.0.1:48721]");
 
     eprintln!();
     eprintln!("Preset tuning:");
@@ -212,13 +242,13 @@ fn render_score_with_engine(
     };
     let mut cursor = engine.render_cursor(package.score());
     let mut writer = hound::WavWriter::create(output, spec)?;
-    let mut buffer = [0.0; 2_048];
+    let mut left = [0.0; 2_048];
+    let mut right = [0.0; 2_048];
     while cursor.remaining() != 0 {
-        let count = cursor.render_into(&mut buffer);
-        for value in &buffer[..count] {
-            let sample = (value * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
-            writer.write_sample(sample)?;
-            writer.write_sample(sample)?;
+        let count = cursor.render_stereo_into(&mut left, &mut right);
+        for index in 0..count {
+            writer.write_sample((left[index] * 32767.0).round().clamp(-32768.0, 32767.0) as i16)?;
+            writer.write_sample((right[index] * 32767.0).round().clamp(-32768.0, 32767.0) as i16)?;
         }
     }
     writer.finalize()?;
