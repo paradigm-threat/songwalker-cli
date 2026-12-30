@@ -50,3 +50,40 @@ Use `songwalker_cli pack-archive archive-project.json song.swa`. Paths in the pr
 durations. For an archive, use `songwalker_cli migrate-rests old.swa new.swa`.
 The converter updates included Songwalker source files and keeps samples and
 links. Choose an output path that does not already exist.
+
+## Audio QA
+
+Build with current stable Rust and a C++ compiler. Place the Songwalker Core checkout in `../songwalker-core` relative to this checkout.
+
+```sh
+cargo build --release --locked
+```
+
+Scan local audio and keep the review files on the machine doing the analysis.
+
+```sh
+songwalker_cli qa scan --root /path/to/music --report qa.jsonl --csv qa.csv --jobs 2
+```
+
+The scanner reads MP3, FLAC, PCM WAV, AAC, M4A with AAC audio, and Ogg Vorbis. It measures integrated loudness, sample peak and true peak. Findings include evidence of clipping, possible dropouts, and sustained close pitches worth listening to. The JSONL includes timestamps and the number of inconclusive pitch windows. Dense mixes and intentional dissonance need listening and musical judgment.
+
+Rerun the same command to resume. Matching rows reuse prior results when the encoded audio and analyzer version match. The CSV contains the current directory snapshot and review IDs. A file that fails to decode has its own error row.
+
+Select specific IDs from the CSV and write one reviewed ID per line to `approved.txt`. Use a separate journal directory with space for the selected originals.
+
+```sh
+songwalker_cli qa apply --root /path/to/music --report qa.jsonl --approve approved.txt --journal qa-journal
+songwalker_cli qa restore --root /path/to/music --journal qa-journal --id REVIEW_ID
+```
+
+Apply supports verified MP3 ID3v2.3 and v2.4 files, including files without an existing ID3v2 tag. It writes `CT_QA_*` fields, preserves original tag frames and audio bytes, and verifies a staged copy before replacement. Header flags or unsupported layouts can cause a file to be skipped. Other formats keep their QA results in JSONL and CSV. If the source changed since review, scan it again. Keep the journal until the results are verified. Before running Apply on a NAS share, verify replace and restore with disposable copies on that same share.
+
+A source file can also be checked against explicit rules and an optional rendered PCM WAV.
+
+```sh
+songwalker_cli qa score mix.sw --rules harmony.json --wav mix.wav
+```
+
+Use a JSON array such as `[{"start_beat":0,"end_beat":4,"pitch_classes":[0,4,7]}]`. Beat ranges are zero-based and end-exclusive. C is pitch class zero. The score and WAV must start at the same point. WAV measurements can flag a tuning discrepancy when a stable isolated oscillator has a clear expected pitch. Polyphonic or sample-based pitches can be inconclusive.
+
+Run the six-format regression on generated files with `python3 tests/qa_batch.py target/debug/songwalker_cli`. It requires FFmpeg and FFprobe with the encoders used in the fixture. Run `cargo test --lib qa` from the Core checkout for the signal and timing tests.
