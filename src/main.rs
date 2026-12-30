@@ -9,6 +9,7 @@
 
 mod archive_audio;
 mod live;
+mod qa;
 mod song_archive;
 mod spc;
 
@@ -29,6 +30,12 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "qa" => {
+            if let Err(error) = qa::command(&args[2..]) {
+                eprintln!("qa: {error}");
+                process::exit(1);
+            }
+        }
         "--check" => {
             if args.len() < 3 {
                 eprintln!("Error: --check requires a file argument");
@@ -119,6 +126,7 @@ fn main() {
 }
 
 fn print_usage(program: &str) {
+    eprintln!("  songwalker_cli qa <scan|apply|restore|score> ...");
     eprintln!("SongWalker CLI v{}", env!("CARGO_PKG_VERSION"));
     eprintln!();
     eprintln!("Usage:");
