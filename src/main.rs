@@ -9,6 +9,7 @@
 
 mod archive_audio;
 mod live;
+mod midi_file;
 mod qa;
 mod song_archive;
 mod spc;
@@ -30,6 +31,12 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "import-midi" | "export-midi" => {
+            if let Err(error) = midi_file::command(&args[1..]) {
+                eprintln!("{}: {error}", args[1]);
+                process::exit(1);
+            }
+        }
         "qa" => {
             if let Err(error) = qa::command(&args[2..]) {
                 eprintln!("qa: {error}");
@@ -134,6 +141,8 @@ fn print_usage(program: &str) {
     eprintln!("  {program} --check <input.sw>                Check syntax only");
     eprintln!("  {program} --ast <input.sw>                  Print AST");
     eprintln!("  {program} pack <input.sw> <score.json>       Package a finite score");
+    eprintln!("  {program} import-midi <input.mid> <output.sw>");
+    eprintln!("  {program} export-midi <input.sw|input.swa> <output.mid>");
     eprintln!("  {program} pack-archive <archive-project.json> <song.swa>");
     eprintln!("  {program} render-package <score.json> <output.wav>");
     eprintln!("  {program} migrate-rests <input.sw|input.swa> <new-output>");
