@@ -10,7 +10,7 @@ use songwalker_core::{
         sampler::{LoadedZone, SampleBuffer, Sampler},
     },
     package::SongPackage,
-    preset::ADSRConfig,
+    preset::{ADSRConfig, VelocityRange},
 };
 use std::{collections::HashMap, io::Cursor};
 use url::Url;
@@ -68,6 +68,7 @@ struct SampleConfig {
 #[serde(rename_all = "camelCase")]
 struct Zone {
     key_range: Option<KeyRange>,
+    velocity_range: Option<VelocityRange>,
     pitch: Pitch,
     sample_rate: u32,
     #[serde(rename = "loop", alias = "loopPoints")]
@@ -272,12 +273,14 @@ impl Assets<'_> {
                 if config.zones.is_empty() || config.zones.len() > 128 {
                     return Err("Invalid archive preset zone count".into());
                 }
+                let velocity_ranges = config.zones.iter().map(|zone| zone.velocity_range).collect();
                 let zones = config
                     .zones
                     .into_iter()
                     .map(|zone| self.zone(zone, config.one_shot, index, index_url, preset_url))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut sampler = Sampler::new(zones, config.one_shot);
+                sampler.set_velocity_ranges(velocity_ranges)?;
                 sampler.envelope = config.envelope.map(envelope).transpose()?;
                 Ok(CompositeChild::Sampler(sampler))
             }
@@ -464,6 +467,7 @@ mod tests {
                 "type": "sampler",
                 "config": { "zones": [{
                     "sampleRate": 8000,
+                    "velocityRange": { "low": 64, "high": 127 },
                     "pitch": { "rootNote": 69 },
                     "loop": { "start": 200, "end": 7000 },
                     "audio": { "type": "external", "path": "sample.wav", "codec": "wav", "sha256": digest(&wav) }
@@ -478,8 +482,9 @@ mod tests {
         let source = format!(
             r#"
 library("Demo", "./index.json", "{}");
+song.beatsPerMinute = 120;
 tone(loadPreset("Demo/Pad"));
-track tone(inst) {{ track.instrument = inst; A4@4 4 }}
+track tone(inst) {{ track.instrument = inst; A4*63@1 1 A4*64@4 4 }}
 "#,
             digest(&index)
         );
@@ -504,6 +509,7 @@ track tone(inst) {{ track.instrument = inst; A4@4 4 }}
         let mut expected = [0.0; 7000];
         let mut actual = [0.0; 1000];
         assert_eq!(continuous.render_into(&mut expected), expected.len());
+        assert!(expected[..4000].iter().all(|&sample| sample == 0.0));
         resumed.seek(6000);
         assert_eq!(resumed.render_into(&mut actual), actual.len());
         assert!(actual.iter().any(|sample| sample.abs() > 0.01));

@@ -87,3 +87,22 @@ songwalker_cli qa score mix.sw --rules harmony.json --wav mix.wav
 Use a JSON array such as `[{"start_beat":0,"end_beat":4,"pitch_classes":[0,4,7]}]`. Beat ranges are zero-based and end-exclusive. C is pitch class zero. The score and WAV must start at the same point. WAV measurements can flag a tuning discrepancy when a stable isolated oscillator has a clear expected pitch. Polyphonic or sample-based pitches can be inconclusive.
 
 Run the six-format regression on generated files with `python3 tests/qa_batch.py target/debug/songwalker_cli`. It requires FFmpeg and FFprobe with the encoders used in the fixture. Run `cargo test --lib qa` from the Core checkout for the signal and timing tests.
+
+## MIDI file interchange
+
+```sh
+songwalker_cli import-midi take.mid take.sw
+songwalker_cli export-midi take.sw edited.mid
+songwalker_cli export-midi project.swa project.mid
+```
+
+Import a Type 0 or Type 1 Standard MIDI File with ticks per quarter note.
+The editable `.sw` preserves note timing at a 120 BPM reference and keeps
+original MIDI conductor and channel events in the source metadata comment.
+Export writes a Type 1 file at the original tick division. Keep the
+metadata comment and imported track function names to retain conductor
+events and channel routing. Use a new output filename for each conversion.
+
+Playback uses basic synths. MIDI program, controller and pitch-bend
+messages remain available for export. Use a WAV for authored effects and
+tuning, or keep the Songwalker source for later edits.
