@@ -36,6 +36,11 @@ struct Preset {
     node: Node,
 }
 
+#[derive(Default, Deserialize)]
+struct CompositeConfig {
+    routes: Option<Vec<songwalker_core::dsp::composite::NoteRoute>>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Node {
@@ -52,6 +57,10 @@ enum Node {
         mix_levels: Option<Vec<f64>>,
         #[serde(rename = "splitPoints")]
         split_points: Option<Vec<u8>>,
+        #[serde(default)]
+        routes: Option<Vec<songwalker_core::dsp::composite::NoteRoute>>,
+        #[serde(default)]
+        config: CompositeConfig,
     },
 }
 
@@ -300,6 +309,8 @@ impl Assets<'_> {
                 children,
                 mix_levels,
                 split_points,
+                routes,
+                config,
             } => {
                 if children.is_empty()
                     || children.len() > 16
@@ -319,6 +330,8 @@ impl Assets<'_> {
                 let composite = match mode.as_str() {
                     "layer" => CompositeInstrument::new_layer(children, mix_levels),
                     "split" => CompositeInstrument::new_split(children, split_points),
+                    "routed" => CompositeInstrument::new_routed(children, routes.or(config.routes)
+                        .ok_or("Missing archive preset note routes")?)?,
                     "chain" => CompositeInstrument::new_layer(children, None),
                     _ => return Err("Unknown archive preset layer mode".into()),
                 };
