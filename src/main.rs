@@ -38,6 +38,22 @@ fn main() {
                 process::exit(1);
             }
         }
+        "metadata" => {
+            let [_, _, path] = args.as_slice() else {
+                eprintln!("Usage: songwalker-cli metadata <song.sw|song.swa>");
+                process::exit(1);
+            };
+            let result = std::fs::File::open(path).map_err(|error| error.to_string())
+                .and_then(songwalker_core::metadata::inspect_file)
+                .and_then(|metadata| serde_json::to_string_pretty(&metadata).map_err(|error| error.to_string()));
+            match result {
+                Ok(json) => println!("{json}"),
+                Err(error) => {
+                    eprintln!("metadata: {error}");
+                    process::exit(1);
+                }
+            }
+        }
         "format" => {
             if let Err(error) = song_archive::format_command(&args[2..]) {
                 eprintln!("format: {error}");
@@ -146,6 +162,7 @@ fn main() {
 }
 
 fn print_usage(program: &str) {
+    eprintln!("  {program} metadata <song.sw|song.swa>");
     eprintln!("  songwalker_cli qa <scan|apply|restore|loudness|score> ...");
     eprintln!("SongWalker CLI v{}", env!("CARGO_PKG_VERSION"));
     eprintln!();
