@@ -7,7 +7,7 @@
 //!   songwalker_cli detect-pitch <preset.json|directory> [--recursive]
 //!   songwalker_cli tune <preset.json|directory> [--apply] [--recursive] [--threshold <cents>]
 
-use songwalker_core::{compiler, dsp, parse};
+use songwalker_core::{compiler, dsp, package::SongPackage, parse};
 use std::env;
 use std::fs;
 
@@ -37,6 +37,21 @@ fn main() {
                 process::exit(1);
             }
             cmd_ast(&args[2]);
+        }
+        "pack" | "render-package" => {
+            if args.len() != 4 {
+                print_usage(&args[0]);
+                process::exit(1);
+            }
+            let result = if args[1] == "pack" {
+                pack(&args[2], &args[3])
+            } else {
+                render_package(&args[2], &args[3])
+            };
+            if let Err(error) = result {
+                eprintln!("{}: {error}", args[1]);
+                process::exit(1);
+            }
         }
         "detect-pitch" => {
             tuner_cli::cmd_detect_pitch(&args[2..]);
@@ -71,6 +86,8 @@ fn print_usage(program: &str) {
     eprintln!("  {program} <input.sw> [output.wav]           Render to WAV");
     eprintln!("  {program} --check <input.sw>                Check syntax only");
     eprintln!("  {program} --ast <input.sw>                  Print AST");
+    eprintln!("  {program} pack <input.sw> <score.json>       Package a finite score");
+    eprintln!("  {program} render-package <score.json> <output.wav>");
     eprintln!();
     eprintln!("Preset tuning:");
     eprintln!("  {program} detect-pitch <path> [--recursive]");
@@ -177,4 +194,38 @@ fn cmd_render(input: &str, output: &str) {
             process::exit(1);
         }
     }
+}
+
+fn pack(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let package = SongPackage::compile(&read_source(input))?;
+    fs::write(output, package.to_bytes()?)?;
+    Ok(())
+}
+
+fn render_package(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let package = SongPackage::read(fs::File::open(input)?)?;
+    if !package.required_presets().is_empty() {
+        return Err("This CLI render path needs a self-contained oscillator score".into());
+    }
+
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44_100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let engine = dsp::engine::AudioEngine::new(spec.sample_rate.into());
+    let mut cursor = engine.render_cursor(package.score());
+    let mut writer = hound::WavWriter::create(output, spec)?;
+    let mut buffer = [0.0; 2_048];
+    while cursor.remaining() != 0 {
+        let count = cursor.render_into(&mut buffer);
+        for value in &buffer[..count] {
+            let sample = (value * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            writer.write_sample(sample)?;
+            writer.write_sample(sample)?;
+        }
+    }
+    writer.finalize()?;
+    Ok(())
 }
