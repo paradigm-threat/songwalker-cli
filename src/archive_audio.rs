@@ -9,7 +9,7 @@ use songwalker_core::{
         engine::AudioEngine,
         sampler::{LoadedZone, SampleBuffer, Sampler},
     },
-    package::SongPackage,
+    package::{SongPackage, validate_instrument},
     preset::{ADSRConfig, VelocityRange},
 };
 use std::{collections::HashMap, io::Cursor};
@@ -107,9 +107,8 @@ struct WaveRef {
 
 #[derive(Deserialize)]
 struct Oscillator {
-    waveform: String,
-    mixer: Option<f64>,
-    detune: Option<f64>,
+    #[serde(flatten)]
+    instrument: InstrumentConfig,
     envelope: Option<ADSRConfig>,
 }
 
@@ -285,29 +284,15 @@ impl Assets<'_> {
                 Ok(CompositeChild::Sampler(sampler))
             }
             Node::Oscillator { config } => {
-                if !matches!(
-                    config.waveform.as_str(),
-                    "sine" | "triangle" | "square" | "saw" | "sawtooth"
-                ) || config
-                    .mixer
-                    .is_some_and(|value| !(0.0..=2.0).contains(&value))
-                    || config
-                        .detune
-                        .is_some_and(|value| !(-1200.0..=1200.0).contains(&value))
-                {
-                    return Err("Invalid archive oscillator".into());
+                let mut instrument = config.instrument;
+                if let Some(env) = config.envelope.map(envelope).transpose()? {
+                    instrument.attack = Some(env.attack);
+                    instrument.decay = Some(env.decay);
+                    instrument.sustain = Some(env.sustain);
+                    instrument.release = Some(env.release);
                 }
-                let env = config.envelope.map(envelope).transpose()?;
-                Ok(CompositeChild::Oscillator(InstrumentConfig {
-                    waveform: config.waveform,
-                    mixer: config.mixer,
-                    detune: config.detune,
-                    attack: env.as_ref().map(|e| e.attack),
-                    decay: env.as_ref().map(|e| e.decay),
-                    sustain: env.as_ref().map(|e| e.sustain),
-                    release: env.as_ref().map(|e| e.release),
-                    ..InstrumentConfig::default()
-                }))
+                validate_instrument(&instrument)?;
+                Ok(CompositeChild::Oscillator(instrument))
             }
             Node::Composite {
                 mode,
