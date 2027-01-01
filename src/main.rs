@@ -13,6 +13,7 @@ mod midi_file;
 mod qa;
 mod song_archive;
 mod spc;
+mod wave;
 
 use songwalker_core::{compiler, dsp, package::SongPackage, parse};
 use std::env;
@@ -31,6 +32,12 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "analyze-audio" | "wave-to-project" => {
+            if let Err(error) = wave::command(&args[1..]) {
+                eprintln!("{}", serde_json::json!({"kind": "error", "message": error.to_string()}));
+                process::exit(1);
+            }
+        }
         "format" => {
             if let Err(error) = song_archive::format_command(&args[2..]) {
                 eprintln!("format: {error}");
@@ -139,7 +146,7 @@ fn main() {
 }
 
 fn print_usage(program: &str) {
-    eprintln!("  songwalker_cli qa <scan|apply|restore|score> ...");
+    eprintln!("  songwalker_cli qa <scan|apply|restore|loudness|score> ...");
     eprintln!("SongWalker CLI v{}", env!("CARGO_PKG_VERSION"));
     eprintln!();
     eprintln!("Usage:");
@@ -153,6 +160,8 @@ fn print_usage(program: &str) {
     eprintln!("  {program} render-package <score.json> <output.wav>");
     eprintln!("  {program} migrate-rests <input.sw|input.swa> <new-output>");
     eprintln!("  {program} format [--style inline|expanded] [--check|--write|--signature] <file.sw|file.swa> ...");
+    eprintln!("  {program} analyze-audio <input.wav|input.mp3|input.flac>");
+    eprintln!("  {program} wave-to-project <audio> <output.sw|output.swa> [--bpm N] [--meter N] [--downbeat SECONDS] [--quantize STEPS_PER_BEAT] [--omit-pitched] [--omit-percussion]");
     eprintln!("  {program} describe <score.json|song.sw|song.swa>");
     eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
     eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");
