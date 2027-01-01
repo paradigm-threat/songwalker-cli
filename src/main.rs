@@ -31,6 +31,12 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "format" => {
+            if let Err(error) = song_archive::format_command(&args[2..]) {
+                eprintln!("format: {error}");
+                process::exit(1);
+            }
+        }
         "import-midi" | "export-midi" => {
             if let Err(error) = midi_file::command(&args[1..]) {
                 eprintln!("{}: {error}", args[1]);
@@ -146,6 +152,7 @@ fn print_usage(program: &str) {
     eprintln!("  {program} pack-archive <archive-project.json> <song.swa>");
     eprintln!("  {program} render-package <score.json> <output.wav>");
     eprintln!("  {program} migrate-rests <input.sw|input.swa> <new-output>");
+    eprintln!("  {program} format [--style inline|expanded] [--check|--write|--signature] <file.sw|file.swa> ...");
     eprintln!("  {program} describe <score.json|song.sw|song.swa>");
     eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
     eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");
