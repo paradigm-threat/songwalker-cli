@@ -80,6 +80,21 @@ pub fn command(args: &[String]) -> Result<()> {
             let opts = options(&args[1..], &["--root", "--journal", "--id"])?;
             tags::restore(&root(&opts)?, Path::new(required(&opts, "--journal")?), required(&opts, "--id")?)
         }
+        Some("loudness") => {
+            let [_, input] = args else { return Err("Use qa loudness INPUT_AUDIO".into()); };
+            let (_, report) = audio::Input::open(Path::new(input))?.analyze(true)?;
+            let report = report.ok_or("No loudness report is available")?;
+            let gain = report.integrated_lufs.zip(report.true_peak_dbtp).map(|(lufs, peak)| {
+                // Match Studio's -16 LUFS target and its limiter margin.
+                (24.0_f64.min(-16.0 - lufs).min(-0.2 - peak) * 100.0).floor() / 100.0
+            });
+            println!("{}", serde_json::to_string(&serde_json::json!({
+                "analysis": report,
+                "suggested_master_gain_db": gain,
+                "peak_ceiling_dbtp": -1.0,
+            }))?);
+            Ok(())
+        }
         Some("score") => {
             let source = args.get(1).ok_or("qa score requires a .sw source file")?;
             let opts = options(&args[2..], &["--rules", "--wav"])?;
@@ -96,7 +111,7 @@ pub fn command(args: &[String]) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "score": notes, "audio": audio }))?);
             Ok(())
         }
-        _ => Err("Use qa scan --root DIR --report PATH.jsonl --csv PATH.csv [--jobs N], qa apply --root DIR --report PATH.jsonl --approve IDS.txt --journal DIR, qa restore --root DIR --journal DIR --id ID, or qa score INPUT.sw [--rules RULES.json] [--wav MIX.wav]".into()),
+        _ => Err("Use qa scan --root DIR --report PATH.jsonl --csv PATH.csv [--jobs N], qa apply --root DIR --report PATH.jsonl --approve IDS.txt --journal DIR, qa restore --root DIR --journal DIR --id ID, qa loudness INPUT_AUDIO, or qa score INPUT.sw [--rules RULES.json] [--wav MIX.wav]".into()),
     }
 }
 
