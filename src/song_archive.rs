@@ -115,3 +115,104 @@ pub fn migrate_rests(input: &str, output: &str) -> Result<(), Box<dyn Error>> {
     println!("Wrote migrated copy to {output}");
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+enum FormatMode {
+    Preview,
+    Check,
+    Write,
+    Signature,
+}
+
+pub fn format_command(args: &[String]) -> Result<(), Box<dyn Error>> {
+    use songwalker_core::formatter::Style;
+
+    let mut style = Style::default();
+    let mut mode = None;
+    let mut paths = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--style" {
+            style = args.next().ok_or("Choose inline or expanded after --style")?.parse()?;
+            continue;
+        }
+        let selected = match arg.as_str() {
+            "--check" => FormatMode::Check,
+            "--write" => FormatMode::Write,
+            "--signature" => FormatMode::Signature,
+            flag if flag.starts_with('-') => return Err(format!("Unknown option {flag}").into()),
+            _ => {
+                paths.push(arg);
+                continue;
+            }
+        };
+        if mode.replace(selected).is_some() {
+            return Err("Choose only one of --check, --write, and --signature".into());
+        }
+    }
+    let mode = mode.unwrap_or(FormatMode::Preview);
+    if paths.is_empty() || (matches!(mode, FormatMode::Preview | FormatMode::Signature) && paths.len() != 1) {
+        return Err("Supply one file for preview or signature, or use --check or --write for multiple files".into());
+    }
+    let mut failures = 0;
+    for path in paths {
+        if let Err(error) = format_file(Path::new(path), style, mode) {
+            eprintln!("{path}: {error}");
+            failures += 1;
+        }
+    }
+    if failures == 0 { Ok(()) } else { Err(format!("{failures} file(s) failed").into()) }
+}
+
+fn format_file(path: &Path, style: songwalker_core::formatter::Style, mode: FormatMode) -> Result<(), Box<dyn Error>> {
+    use songwalker_core::formatter;
+
+    let archive = match path.extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("swa") => true,
+        Some(ext) if ext.eq_ignore_ascii_case("sw") => false,
+        _ => return Err("Expected a .sw source or .swa project".into()),
+    };
+    let limit = if archive { PUBLISH_LIMIT - 1 } else { 256 * 1024 };
+    let original = bounded_read(path, limit)?;
+    let output = if archive {
+        let project = Archive::open(original.clone())?;
+        if matches!(mode, FormatMode::Signature) {
+            println!("{}", formatter::playback_signature(&project.playback_source(None)?)?);
+            return Ok(());
+        }
+        project.format_sources(style)?
+    } else {
+        let source = std::str::from_utf8(&original)?;
+        if matches!(mode, FormatMode::Signature) {
+            println!("{}", formatter::playback_signature(source)?);
+            return Ok(());
+        }
+        formatter::format(source, style)?.into_bytes()
+    };
+    match mode {
+        FormatMode::Preview => {
+            if archive {
+                print!("{}", Archive::open(output)?.playback_source(None)?);
+            } else {
+                std::io::stdout().lock().write_all(&output)?;
+            }
+        }
+        FormatMode::Check if output != original => return Err("Formatting differs".into()),
+        FormatMode::Write if output != original => {
+            let metadata = fs::symlink_metadata(path)?;
+            if !metadata.is_file() {
+                return Err("Choose a regular file to update".into());
+            }
+            let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+            temp.write_all(&output)?;
+            temp.as_file().set_permissions(metadata.permissions())?;
+            if bounded_read(path, limit)? != original {
+                return Err("The file changed during formatting".into());
+            }
+            temp.persist(path)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
