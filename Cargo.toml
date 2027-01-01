@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-songwalker_core = { git = "ssh://git@gitlab.com/clevertree/songwalker-core.git", rev = "5b5d8b80a3c4b343094354b00979ccccf00a1cc0" }
+songwalker_core = { git = "ssh://git@gitlab.com/clevertree/songwalker-core.git", rev = "a52601c7f1851793db5b4e0163307af375bcb105" }
 songwalker-note-engine = { git = "ssh://git@gitlab.com/clevertree/songwalker-web.git", rev = "e87d67919589d351e83dfcff8df548facbc38b2a" }
 base64 = "0.22"
 hound = "3.5"
