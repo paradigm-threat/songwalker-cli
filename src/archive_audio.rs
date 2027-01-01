@@ -1,4 +1,4 @@
-//! Prepare pinned, embedded WAV presets for the native Songwalker host.
+//! Prepare pinned, embedded audio presets for the native Songwalker host.
 
 use serde::Deserialize;
 use songwalker_core::{
@@ -13,6 +13,7 @@ use songwalker_core::{
     preset::{ADSRConfig, VelocityRange},
 };
 use std::{collections::HashMap, io::Cursor};
+use symphonia::core::io::MediaSource;
 use url::Url;
 
 const MAX_PCM_FRAMES: usize = 2_000_000;
@@ -357,69 +358,63 @@ impl Assets<'_> {
             || zone.pitch.root_note > 127
             || !(-1200.0..=1200.0).contains(&zone.pitch.fine_tune_cents)
             || zone.audio.kind != "external"
-            || zone.audio.codec != "wav"
+            || !matches!(zone.audio.codec.as_str(), "wav" | "mp3" | "flac")
         {
-            return Err("Native archive playback requires valid embedded WAV zones".into());
+            return Err("Native archive playback requires valid embedded WAV, MP3, or FLAC zones".into());
         }
         let url = preset_url
             .join(&zone.audio.path)
             .map_err(|error| error.to_string())?;
         let bytes = self.read_pinned(index, index_url, &url, zone.audio.sha256.as_deref())?;
-        let mut reader =
-            hound::WavReader::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
-        let spec = reader.spec();
-        let frames = reader.duration() as usize;
-        let channels = usize::from(spec.channels);
-        if !(1..=2).contains(&spec.channels)
-            || !(8000..=96000).contains(&spec.sample_rate)
-            || reader.len() as usize != frames * channels
-            || zone.sample_rate != spec.sample_rate
-            || frames > MAX_PCM_FRAMES - self.frames
-        {
-            return Err("Invalid sample rate, channel count, or decoded sample budget".into());
-        }
-        self.frames += frames;
+        let mut pcm = Vec::new();
+        let room = MAX_PCM_FRAMES - self.frames;
+        let (codec, sample_rate, frames) = songwalker_note_engine::wave::scan_pcm(
+            Box::new(EmbeddedAudio(Cursor::new(bytes))), |samples, rate| {
+                if zone.sample_rate != rate || samples.len() > room.saturating_sub(pcm.len()) {
+                    return Err("Invalid sample rate or decoded sample budget".into());
+                }
+                pcm.extend(samples.iter().map(|sample| f64::from(*sample)));
+                Ok(())
+            },
+        )?;
+        if codec != zone.audio.codec { return Err("The embedded audio codec does not match the preset".into()); }
+        self.frames += pcm.len();
         let (loop_start, loop_end) = match zone.sustain_loop {
             Some(region) if !one_shot => {
-                if region.end <= region.start || region.end > frames as u64 {
-                    return Err("Archive sample sustain loop is outside the WAV".into());
+                if region.end <= region.start || region.end > frames {
+                    return Err("Archive sample sustain loop is outside the recording".into());
                 }
                 (Some(region.start), Some(region.end))
             }
             _ => (None, None),
         };
-        let mut pcm = vec![0.0; frames];
-        let scale = f64::from(spec.channels);
-        match spec.sample_format {
-            hound::SampleFormat::Float => {
-                for (index, value) in reader.samples::<f32>().enumerate() {
-                    let value = value.map_err(|error| error.to_string())?;
-                    if !value.is_finite() {
-                        return Err("Invalid archive sample value".into());
-                    }
-                    pcm[index / channels] += f64::from(value) / scale;
-                }
-            }
-            hound::SampleFormat::Int => {
-                let scale = scale * 2.0_f64.powi(i32::from(spec.bits_per_sample) - 1);
-                for (index, value) in reader.samples::<i32>().enumerate() {
-                    pcm[index / channels] +=
-                        f64::from(value.map_err(|error| error.to_string())?) / scale;
-                }
-            }
-        }
         Ok(LoadedZone {
             key_range_low: low,
             key_range_high: high,
             root_note: zone.pitch.root_note,
             fine_tune_cents: zone.pitch.fine_tune_cents,
             fixed_pitch: zone.pitch.fixed_pitch,
-            sample_rate: spec.sample_rate,
+            sample_rate,
             loop_start,
             loop_end,
-            buffer: SampleBuffer::new(pcm, spec.sample_rate),
+            buffer: SampleBuffer::new(pcm, sample_rate),
         })
     }
+}
+
+struct EmbeddedAudio(Cursor<Vec<u8>>);
+
+impl std::io::Read for EmbeddedAudio {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> { self.0.read(buffer) }
+}
+
+impl std::io::Seek for EmbeddedAudio {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> { self.0.seek(position) }
+}
+
+impl MediaSource for EmbeddedAudio {
+    fn is_seekable(&self) -> bool { true }
+    fn byte_len(&self) -> Option<u64> { Some(self.0.get_ref().len() as u64) }
 }
 
 fn envelope(value: ADSRConfig) -> Result<ADSRConfig, String> {

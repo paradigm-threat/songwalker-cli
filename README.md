@@ -106,3 +106,19 @@ events and channel routing. Use a new output filename for each conversion.
 Playback uses basic synths. MIDI program, controller and pitch-bend
 messages remain available for export. Use a WAV for authored effects and
 tuning, or keep the Songwalker source for later edits.
+
+## Wave-to-score preview
+
+```sh
+songwalker_cli analyze-audio recording.flac
+songwalker_cli wave-to-project recording.flac draft.sw --bpm 120 --meter 4 --downbeat 0
+songwalker_cli wave-to-project recording.wav draft.swa --bpm 120 --downbeat 0 --quantize 4
+songwalker_cli draft.swa reference-render.wav
+songwalker_cli qa loudness reference-render.wav
+```
+
+The preview uses the same Rust analysis and project generation as Studio. It accepts WAV, MP3, and FLAC. Use `--omit-pitched` or `--omit-percussion` to exclude a part. By default, note starts use the observed timing. `--quantize` sets subdivisions per beat. Pass a reviewed tempo when beat evidence is ambiguous.
+
+The analysis and project report go to standard output as JSON. Progress and errors go to standard error as JSON objects. A failed import leaves the destination alone. A `.swa` embeds the original bytes when they fit the archive limit. Use `.sw` and retain the separate recording for larger files.
+
+The loudness command reports integrated LUFS, true peak and a suggested master gain. Apply that gain in Studio or edit the song before rendering again. Existing tuning and export commands remain available. The preview’s release gate is tracked with Studio.
