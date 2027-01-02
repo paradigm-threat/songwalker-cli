@@ -3,7 +3,7 @@ use crate::chip_score::spc2;
 use songwalker_core::archive::Archive;
 use std::io::{Seek, Write};
 
-fn fixture_spc(seconds: u32) -> Vec<u8> {
+pub(crate) fn fixture_spc(seconds: u32) -> Vec<u8> {
     let mut spc = vec![0u8; 0x10200];
     spc[..35].copy_from_slice(b"SNES-SPC700 Sound File Data v0.30\x1A\x1A");
     spc[0x23] = 0x1a;
@@ -38,7 +38,7 @@ fn fixture_spc(seconds: u32) -> Vec<u8> {
     spc
 }
 
-fn fixture_nsf() -> Vec<u8> {
+pub(crate) fn fixture_nsf() -> Vec<u8> {
     let program: &[u8] = &[
         0xa9, 0x01, 0x8d, 0x15, 0x40, 0xa9, 0x9f, 0x8d, 0x00, 0x40, 0xa9, 0x00, 0x8d, 0x01, 0x40,
         0xa9, 0xfd, 0x8d, 0x02, 0x40, 0xa9, 0x00, 0x8d, 0x03, 0x40, 0x60, 0x60,
@@ -58,7 +58,7 @@ fn fixture_nsf() -> Vec<u8> {
     nsf
 }
 
-fn fixture_vgm() -> Vec<u8> {
+pub(crate) fn fixture_vgm() -> Vec<u8> {
     let mut vgm = vec![0u8; 0x40];
     vgm[..4].copy_from_slice(b"Vgm ");
     vgm[8..12].copy_from_slice(&0x150u32.to_le_bytes());
@@ -153,20 +153,7 @@ fn vgm_logs_psg_tone() {
 
 #[test]
 fn gbs_conversion_writes_the_shared_archive() {
-    let mut gbs = vec![0u8; 112];
-    gbs[..3].copy_from_slice(b"GBS");
-    gbs[3] = 1;
-    gbs[4] = 1;
-    gbs[5] = 1;
-    gbs[6..8].copy_from_slice(&0x0400u16.to_le_bytes());
-    gbs[8..10].copy_from_slice(&0x0400u16.to_le_bytes());
-    gbs[10..12].copy_from_slice(&0x0403u16.to_le_bytes());
-    gbs[12..14].copy_from_slice(&0xfffeu16.to_le_bytes());
-    // init: enable the APU and trigger pulse 1, then return. play: return.
-    gbs.extend_from_slice(&[
-        0x3e, 0x80, 0xe0, 0x26, 0x3e, 0xff, 0xe0, 0x25, 0x3e, 0x77, 0xe0, 0x24, 0x3e, 0x80, 0xe0,
-        0x11, 0x3e, 0xf0, 0xe0, 0x12, 0x3e, 0x06, 0xe0, 0x13, 0x3e, 0x87, 0xe0, 0x14, 0xc9, 0xc9,
-    ]);
+    let gbs = fixture_gbs();
     match convert_bytes(&gbs, "song.gbs", 0, Some(0.2)) {
         Ok(converted) => {
             let archive = Archive::open(converted.archive).unwrap();
@@ -181,6 +168,24 @@ fn gbs_conversion_writes_the_shared_archive() {
 fn rom_images_are_rejected() {
     let error = convert_bytes(&[0u8; 16], "game.sfc", 0, None).unwrap_err();
     assert!(error.contains("ROM"));
+}
+
+pub(crate) fn fixture_gbs() -> Vec<u8> {
+    let mut gbs = vec![0u8; 112];
+    gbs[..3].copy_from_slice(b"GBS");
+    gbs[3] = 1;
+    gbs[4] = 1;
+    gbs[5] = 1;
+    gbs[6..8].copy_from_slice(&0x0400u16.to_le_bytes());
+    gbs[8..10].copy_from_slice(&0x0400u16.to_le_bytes());
+    gbs[10..12].copy_from_slice(&0x0403u16.to_le_bytes());
+    gbs[12..14].copy_from_slice(&0xfffeu16.to_le_bytes());
+    // init: enable the APU and trigger pulse 1, then return. play: return.
+    gbs.extend_from_slice(&[
+        0x3e, 0x80, 0xe0, 0x26, 0x3e, 0xff, 0xe0, 0x25, 0x3e, 0x77, 0xe0, 0x24, 0x3e, 0x80, 0xe0,
+        0x11, 0x3e, 0xf0, 0xe0, 0x12, 0x3e, 0x06, 0xe0, 0x13, 0x3e, 0x87, 0xe0, 0x14, 0xc9, 0xc9,
+    ]);
+    gbs
 }
 
 fn write_zip(path: &std::path::Path, files: &[(&str, &[u8])]) {
@@ -254,6 +259,9 @@ impl ZipStore {
         self.file.write_all(&0u16.to_le_bytes()).unwrap();
     }
 }
+
+#[cfg(test)]
+mod playback;
 
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
