@@ -187,9 +187,6 @@ fn prepare_archive_chips(archive: &Archive, score: &SongPackage, engine: &mut Au
     for event in &score.score().events {
         let songwalker_core::compiler::EventKind::Note { instrument, .. } = &event.kind else { continue };
         let Some(settings) = &instrument.chip else { continue };
-        if songwalker_core::chip::file_bytes(&settings.file).is_some() {
-            continue;
-        }
         let bytes = if let Ok(bytes) = archive.file(&settings.file) {
             bytes
         } else if let Some(file) = archive.manifest().files.iter().find(|file| file.reference.as_deref() == Some(settings.file.as_str()) || file.path == settings.file) {
