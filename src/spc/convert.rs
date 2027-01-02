@@ -6,7 +6,6 @@ use super::dsp::log_voices;
 use super::dump::{SAMPLE_RATE, extract_samples, parse_spc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use songwalker_core::archive::Builder;
 use songwalker_core::dsp::tuner::{analyze_sample, detect_pitch};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,8 +81,103 @@ fn fallback_root(pitch: Option<u16>) -> u8 {
 }
 
 pub fn convert_path(path: &Path, seconds: Option<f64>) -> Result<Converted, String> {
-    let (spc, siblings) = load_spc(path, 0)?;
-    convert_spc(&spc, seconds, siblings)
+    convert_spc_song(path, 0, seconds).map(|song| {
+        let archive_bytes = song.archive.len();
+        Converted {
+            archive: song.archive,
+            report: ConvertReport {
+                game: song.report.game,
+                song: song.report.song,
+                seconds: song.report.seconds,
+                samples: Vec::new(),
+                note_events: song.report.note_events,
+                transcribed: song.report.note_events > 0,
+                halted: false,
+                halt_pc: 0,
+                halt_opcode: 0,
+                archive_bytes,
+                siblings: Vec::new(),
+            },
+        }
+    })
+}
+
+pub fn list_spc_songs(path: &Path) -> Result<Vec<String>, String> {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.ends_with(".sp2") || fs::read(path).ok().is_some_and(|bytes| bytes.starts_with(b"KSPC")) {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        return crate::chip_score::spc2::list_songs(&bytes);
+    }
+    if name.ends_with(".spc") {
+        return Ok(vec![path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("song.spc")
+            .to_string()]);
+    }
+    let (_, names) = load_spc_set(path)?;
+    Ok(names)
+}
+
+pub fn convert_spc_song(
+    path: &Path,
+    index: usize,
+    seconds: Option<f64>,
+) -> Result<crate::chip_score::ConvertedSong, String> {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("song.spc")
+        .to_ascii_lowercase();
+    if name.ends_with(".sp2") {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        let song = crate::chip_score::spc2::song(&bytes, index)?;
+        return convert_spc_bytes(&song.bytes, "song.spc", 0, seconds, crate::chip_score::spc2::list_songs(&bytes)?);
+    }
+    let (spc, siblings) = load_spc(path, index)?;
+    convert_spc_bytes(&spc, "song.spc", index, seconds, siblings)
+}
+
+pub fn convert_spc_bytes(
+    bytes: &[u8],
+    _name: &str,
+    index: usize,
+    seconds: Option<f64>,
+    siblings: Vec<String>,
+) -> Result<crate::chip_score::ConvertedSong, String> {
+    if bytes.starts_with(b"KSPC") {
+        let song = crate::chip_score::spc2::song(bytes, index)?;
+        return convert_spc_bytes(&song.bytes, "song.spc", index, seconds, siblings);
+    }
+    let converted = convert_spc(bytes, seconds, siblings)?;
+    Ok(crate::chip_score::ConvertedSong {
+        file_stem: crate::chip_score::safe_stem(if converted.report.song.is_empty() {
+            "song"
+        } else {
+            &converted.report.song
+        }),
+        archive: converted.archive,
+        report: crate::chip_score::write::ConversionReport {
+            converter: crate::chip_score::write::CONVERTER_VERSION.into(),
+            format: "SPC".into(),
+            game: converted.report.game,
+            song: converted.report.song,
+            source_file: "song.spc".into(),
+            source_sha256: digest(bytes),
+            song_index: index as u32,
+            track: 1,
+            seconds: converted.report.seconds,
+            loop_seconds: None,
+            note_events: converted.report.note_events,
+            voices: Vec::new(),
+            warnings: Vec::new(),
+            samples: serde_json::to_value(&converted.report.samples).unwrap_or(serde_json::Value::Null),
+        },
+    })
 }
 
 pub fn convert_spc(bytes: &[u8], seconds: Option<f64>, siblings: Vec<String>) -> Result<Converted, String> {
@@ -92,13 +186,16 @@ pub fn convert_spc(bytes: &[u8], seconds: Option<f64>, siblings: Vec<String>) ->
     if extracted.is_empty() {
         return Err("SPC snapshot has no usable BRR samples".into());
     }
-    let play_seconds = seconds
-        .or(dump.seconds.map(f64::from))
-        .unwrap_or(20.0)
-        .clamp(1.0, 90.0);
+    let play_seconds = play_length(bytes, seconds, dump.seconds)?;
 
     let mut cpu = SpcCpu::from_dump(&dump);
     let log = log_voices(&mut cpu, play_seconds);
+    if cpu.halted && (log.samples as f64) < play_seconds * 32_000.0 - 32.0 {
+        return Err(format!(
+            "SPC CPU halted at ${:04X} on opcode ${:02X} before the song ended",
+            cpu.halt_pc, cpu.halt_opcode
+        ));
+    }
     let used: std::collections::BTreeSet<u8> = log.events.iter().map(|event| event.srcn).collect();
     let transcribed = log.events.iter().any(|event| event.on);
 
@@ -231,60 +328,20 @@ pub fn convert_spc(bytes: &[u8], seconds: Option<f64>, siblings: Vec<String>) ->
     let index_bytes = serde_json::to_vec_pretty(&index).map_err(|error| error.to_string())?;
     let index_hash = digest(&index_bytes);
 
-    let source = if transcribed {
-        emit_song(&dump, &index_hash, &presets, &log.events, &reports)?
-    } else {
-        emit_preview(&dump, &index_hash, &presets)?
-    };
-    if source.len() > 256 * 1024 {
-        return Err("Generated SongWalker source exceeds 256 KiB".into());
-    }
-
-    let mut builder = Builder::new("song.sw".into());
-    builder
-        .append("song.sw".into(), source.as_bytes(), None, None)
-        .map_err(|error| error.to_string())?;
-    builder
-        .append(
-            "library/index.json".into(),
-            &index_bytes,
-            Some("./library/index.json".into()),
-            None,
-        )
-        .map_err(|error| error.to_string())?;
-    for (name, bytes, srcn, _, _, _) in &presets {
-        if transcribed && !used.contains(srcn) {
-            continue;
-        }
-        builder
-            .append(
-                format!("library/{name}"),
-                bytes,
-                Some(format!("./library/{name}")),
-                None,
-            )
-            .map_err(|error| error.to_string())?;
-    }
-    for (name, bytes, _) in &wavs {
-        let srcn: u8 = name
-            .trim_start_matches("sample-")
-            .trim_end_matches(".wav")
-            .parse()
-            .unwrap_or(0);
-        if transcribed && !used.contains(&srcn) {
-            continue;
-        }
-        builder
-            .append(
-                format!("library/{name}"),
-                bytes,
-                Some(format!("./library/{name}")),
-                None,
-            )
-            .map_err(|error| error.to_string())?;
-    }
-    let archive = builder.finish().map_err(|error| error.to_string())?;
-    let note_events = log.events.iter().filter(|event| event.on).count();
+    let (archive, written) = emit_archive(
+        bytes,
+        &dump,
+        &index_bytes,
+        &presets,
+        &wavs,
+        &used,
+        transcribed,
+        &log,
+        &reports,
+        play_seconds,
+    )?;
+    let note_events = written.note_events;
+    let _ = index_hash;
     Ok(Converted {
         report: ConvertReport {
             game: dump.game,
@@ -418,6 +475,181 @@ fn emit_song(
         source.push_str("}\n");
     }
     Ok(source)
+}
+
+fn play_length(bytes: &[u8], seconds: Option<f64>, tagged: Option<u32>) -> Result<f64, String> {
+    if let Some(seconds) = seconds {
+        if !(0.05..=600.0).contains(&seconds) {
+            return Err("Conversion length must be between 0.05 and 600 seconds".into());
+        }
+        return Ok(seconds);
+    }
+    if let Some(tagged) = tagged {
+        return Ok(f64::from(tagged).clamp(0.05, 600.0));
+    }
+    songwalker_core::chip::song_seconds(bytes, 1).map(|value| value.clamp(0.05, 600.0))
+}
+
+fn emit_archive(
+    source_bytes: &[u8],
+    dump: &super::dump::SpcDump,
+    index_bytes: &[u8],
+    presets: &[(String, Vec<u8>, u8, u8, f64, bool)],
+    wavs: &[(String, Vec<u8>, String)],
+    used: &std::collections::BTreeSet<u8>,
+    transcribed: bool,
+    log: &super::dsp::VoiceLog,
+    reports: &[SampleReport],
+    seconds: f64,
+) -> Result<(Vec<u8>, crate::chip_score::write::ConversionReport), String> {
+    let mut assets = Vec::new();
+    let mut preset_loads = Vec::new();
+    for (name, bytes, srcn, _, _, _) in presets {
+        if transcribed && !used.contains(srcn) {
+            continue;
+        }
+        assets.push(crate::chip_score::write::Asset {
+            path: format!("library/{name}"),
+            reference: format!("./library/{name}"),
+            bytes: bytes.clone(),
+        });
+        preset_loads.push((format!("s{srcn:02}"), format!("Sample {srcn:02}")));
+    }
+    for (name, bytes, _) in wavs {
+        let srcn: u8 = name
+            .trim_start_matches("sample-")
+            .trim_end_matches(".wav")
+            .parse()
+            .unwrap_or(0);
+        if transcribed && !used.contains(&srcn) {
+            continue;
+        }
+        assets.push(crate::chip_score::write::Asset {
+            path: format!("library/{name}"),
+            reference: format!("./library/{name}"),
+            bytes: bytes.clone(),
+        });
+    }
+    let voices = if transcribed {
+        spc_voices(presets, log, reports)
+    } else {
+        Vec::new()
+    };
+    let mut warnings = vec![
+        "Echo, noise, pitch modulation, and the SNES output filter stay on the chip track.".into(),
+        "Sample roots are estimated. A wrong root shifts the written pitch; the chip track keeps the original tuning.".into(),
+    ];
+    if !transcribed {
+        warnings.push("No key-on events were logged. The archive keeps the chip track and extracted samples.".into());
+    }
+    let song = crate::chip_score::write::SongArchive {
+        game: dump.game.clone(),
+        song: dump.song.clone(),
+        format: "SPC".into(),
+        source_name: "song.spc".into(),
+        source_bytes: source_bytes.to_vec(),
+        song_index: 0,
+        track: 1,
+        seconds,
+        loop_seconds: None,
+        library_alias: "Spc".into(),
+        index_bytes: Some(index_bytes.to_vec()),
+        assets,
+        presets: preset_loads,
+        voices,
+        warnings,
+        samples: serde_json::to_value(reports).unwrap_or(serde_json::Value::Null),
+    };
+    crate::chip_score::write::write_archive(&song)
+}
+
+fn spc_voices(
+    presets: &[(String, Vec<u8>, u8, u8, f64, bool)],
+    log: &super::dsp::VoiceLog,
+    reports: &[SampleReport],
+) -> Vec<crate::chip_score::write::VoiceScore> {
+    let mut voices = Vec::new();
+    for voice in 0..8u8 {
+        let events: Vec<_> = log.events.iter().filter(|event| event.voice == voice).collect();
+        if !events.iter().any(|event| event.on) {
+            continue;
+        }
+        let mut score = crate::chip_score::write::VoiceScore {
+            name: format!("dsp{}", voice + 1),
+            comment: format!("dsp{} uses the SPC sample named in each instrument change", voice + 1),
+            notes: Vec::new(),
+            pitch_bend: Vec::new(),
+            expression: Vec::new(),
+        };
+        let mut open: Option<&super::dsp::VoiceEvent> = None;
+        for event in events {
+            if event.on {
+                open = Some(event);
+                continue;
+            }
+            let Some(start) = open.take() else { continue };
+            let preset = presets.iter().find(|item| item.2 == start.srcn);
+            let (root, cents, fixed) = preset
+                .map(|item| (item.3, item.4, item.5))
+                .or_else(|| {
+                    reports.iter().find(|item| item.srcn == start.srcn).map(|item| {
+                        (item.root_note, item.fine_tune_cents, !item.tuned)
+                    })
+                })
+                .unwrap_or((60, 0.0, true));
+            let midi = if fixed {
+                root
+            } else {
+                midi_for_pitch(root, cents, start.pitch)
+            };
+            let start_beat = crate::chip_score::write::beat(start.sample, 32_000);
+            let end_beat = crate::chip_score::write::beat(event.sample, 32_000);
+            score.notes.push(crate::chip_score::write::Note {
+                start: start_beat,
+                gate: (end_beat - start_beat).max(0.0001),
+                name: note_name(midi),
+                velocity: 127,
+                instrument: format!("s{:02}", start.srcn),
+            });
+            for point in log.motion.iter().filter(|point| {
+                point.voice == voice && point.sample >= start.sample && point.sample <= event.sample
+            }) {
+                let bend = if start.pitch > 0 && point.pitch > 0 {
+                    12.0 * (f64::from(point.pitch) / f64::from(start.pitch)).log2()
+                } else {
+                    0.0
+                };
+                let beat = crate::chip_score::write::beat(point.sample, 32_000);
+                score.pitch_bend.push(crate::chip_score::write::CurvePoint { beat, value: bend });
+                score.expression.push(crate::chip_score::write::CurvePoint {
+                    beat,
+                    value: f64::from(point.volume) / 127.0,
+                });
+            }
+        }
+        if !score.notes.is_empty() {
+            let srcn = log
+                .events
+                .iter()
+                .find(|event| event.voice == voice && event.on)
+                .map(|event| event.srcn)
+                .unwrap_or(0);
+            let root = reports
+                .iter()
+                .find(|item| item.srcn == srcn)
+                .map(|item| note_name(item.root_note))
+                .unwrap_or_else(|| "C4".into());
+            score.comment = format!("dsp{} sample Sample {srcn:02}, root {root}", voice + 1);
+            voices.push(score);
+        }
+    }
+    voices
+}
+
+fn load_spc_set(path: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let (first, names) = load_spc(path, 0)?;
+    let _ = first;
+    Ok((Vec::new(), names))
 }
 
 pub fn load_spc(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<String>), String> {
