@@ -8,6 +8,7 @@
 //!   songwalker_cli tune <preset.json|directory> [--apply] [--recursive] [--threshold <cents>]
 
 mod archive_audio;
+mod chip_score;
 mod live;
 mod midi_file;
 mod qa;
@@ -108,22 +109,49 @@ fn main() {
                 process::exit(1);
             }
         }
-        "convert-spc" => {
+        "convert-spc" | "convert-chip" => {
             if args.len() < 4 {
-                eprintln!("Usage: {} convert-spc <input.spc|pack.rsn|pack.zip> <output.swa> [--seconds N]", args[0]);
+                eprintln!("Usage: {} convert-chip <input> <output.swa|directory> [--seconds N] [--song N] [--all]", args[0]);
                 process::exit(1);
             }
             let seconds = args.windows(2).find(|pair| pair[0] == "--seconds").and_then(|pair| pair[1].parse().ok());
-            match spc::convert::convert_path(std::path::Path::new(&args[2]), seconds) {
+            let song = args.windows(2).find(|pair| pair[0] == "--song").and_then(|pair| pair[1].parse::<usize>().ok()).map(|value| value.saturating_sub(1));
+            let all = args.iter().any(|arg| arg == "--all");
+            let input = std::path::Path::new(&args[2]);
+            let output = std::path::Path::new(&args[3]);
+            let result = if all {
+                chip_score::convert_all(input, seconds)
+            } else {
+                chip_score::convert_file(input, song, seconds).map(|song| vec![song])
+            };
+            match result {
                 Ok(converted) => {
-                    if let Err(error) = fs::write(&args[3], &converted.archive) {
-                        eprintln!("convert-spc: {error}");
+                    if let Err(error) = chip_score::write_outputs(&converted, output, all) {
+                        eprintln!("{}: {error}", args[1]);
                         process::exit(1);
                     }
-                    println!("{}", serde_json::to_string_pretty(&converted.report).unwrap_or_default());
+                    let reports: Vec<_> = converted.iter().map(|song| &song.report).collect();
+                    println!("{}", serde_json::to_string_pretty(&reports).unwrap_or_default());
                 }
                 Err(error) => {
-                    eprintln!("convert-spc: {error}");
+                    eprintln!("{}: {error}", args[1]);
+                    process::exit(1);
+                }
+            }
+        }
+        "list-chip" => {
+            if args.len() < 3 {
+                eprintln!("Usage: {} list-chip <input>", args[0]);
+                process::exit(1);
+            }
+            match chip_score::list_songs(std::path::Path::new(&args[2])) {
+                Ok(songs) => {
+                    for (index, song) in songs.iter().enumerate() {
+                        println!("{} {song}", index + 1);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("list-chip: {error}");
                     process::exit(1);
                 }
             }
@@ -182,7 +210,9 @@ fn print_usage(program: &str) {
     eprintln!("  {program} describe <score.json|song.sw|song.swa>");
     eprintln!("  {program} stream-pcm <score.json|song.sw|song.swa> [frame] [count]");
     eprintln!("  {program} serve <score.json|song.sw|song.swa> [127.0.0.1:48719 [chord-track [held-track]]]");
-    eprintln!("  {program} convert-spc <input.spc|pack.rsn|pack.zip> <output.swa> [--seconds N]");
+    eprintln!("  {program} convert-chip <input> <output.swa|directory> [--seconds N] [--song N] [--all]");
+    eprintln!("  {program} convert-spc <input.spc|pack> <output.swa> [--seconds N] [--song N] [--all]");
+    eprintln!("  {program} list-chip <input>");
     eprintln!("  {program} spc-serve [127.0.0.1:48721]");
 
     eprintln!();

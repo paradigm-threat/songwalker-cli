@@ -60,6 +60,25 @@ fn convert_upload(body: &[u8], filename: &str) -> Result<super::convert::Convert
     if body.starts_with(b"SNES-SPC700 Sound File Data v0.30") {
         return convert_spc(body, None, Vec::new());
     }
+    if body.starts_with(b"KSPC") {
+        let converted = crate::chip_score::convert_bytes(body, "set.sp2", 0, None)?;
+        return Ok(super::convert::Converted {
+            archive: converted.archive,
+            report: super::convert::ConvertReport {
+                game: converted.report.game,
+                song: converted.report.song,
+                seconds: converted.report.seconds,
+                samples: Vec::new(),
+                note_events: converted.report.note_events,
+                transcribed: converted.report.note_events > 0,
+                halted: false,
+                halt_pc: 0,
+                halt_opcode: 0,
+                archive_bytes: 0,
+                siblings: Vec::new(),
+            },
+        });
+    }
     let suffix = if filename.ends_with(".rsn") || filename.ends_with(".rar") || body.starts_with(b"Rar!") {
         ".rsn"
     } else if filename.ends_with(".zip") || body.starts_with(b"PK") {

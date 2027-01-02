@@ -24,8 +24,17 @@ struct Voice {
     on_index: usize,
 }
 
+#[derive(Clone, Debug)]
+pub struct Motion {
+    pub sample: u64,
+    pub voice: u8,
+    pub pitch: u16,
+    pub volume: u8,
+}
+
 pub struct VoiceLog {
     pub events: Vec<VoiceEvent>,
+    pub motion: Vec<Motion>,
     pub samples: u64,
 }
 
@@ -42,6 +51,8 @@ pub fn log_voices(cpu: &mut SpcCpu, seconds: f64) -> VoiceLog {
         on_index: 0,
     });
     let mut events = Vec::new();
+    let mut motion = Vec::new();
+    let mut last_motion = [(0u16, 0u8); 8];
     let mut sample = 0u64;
     while sample < target && !cpu.halted {
         let start_cycles = cpu.cycles;
@@ -87,10 +98,20 @@ pub fn log_voices(cpu: &mut SpcCpu, seconds: f64) -> VoiceLog {
                     });
                 }
             } else if voice.active {
-                if voice.pitch == 0 && pitch != 0 {
+                if pitch != 0 {
                     voice.pitch = pitch;
                 }
-                voice.volume = voice.volume.max(volume);
+                voice.volume = volume;
+                let previous = last_motion[index];
+                if previous.0 != voice.pitch || previous.1.abs_diff(voice.volume) >= 2 || sample % 64 == 0 {
+                    motion.push(Motion {
+                        sample,
+                        voice: index as u8,
+                        pitch: voice.pitch.max(1),
+                        volume: voice.volume,
+                    });
+                    last_motion[index] = (voice.pitch, voice.volume);
+                }
                 voice.position += voice.pitch.max(1) as f64 / 4096.0;
                 if voice.position >= voice.pcm_len as f64 {
                     if let Some(loop_start) = voice.loop_start {
@@ -114,6 +135,7 @@ pub fn log_voices(cpu: &mut SpcCpu, seconds: f64) -> VoiceLog {
     }
     VoiceLog {
         events,
+        motion,
         samples: sample,
     }
 }
@@ -124,8 +146,12 @@ fn volume_of(left: u8, right: u8) -> u8 {
 
 fn patch_on(events: &mut [VoiceEvent], voice: &Voice) {
     if let Some(event) = events.get_mut(voice.on_index) {
-        event.pitch = voice.pitch.max(1);
-        event.volume = if voice.volume >= 8 { voice.volume } else { 80 };
+        if event.pitch <= 1 {
+            event.pitch = voice.pitch.max(1);
+        }
+        if event.volume == 0 {
+            event.volume = voice.volume.max(1);
+        }
     }
 }
 
