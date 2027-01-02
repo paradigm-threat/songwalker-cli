@@ -1327,6 +1327,7 @@ dependencies = [
  "base64",
  "csv",
  "filetime",
+ "flate2",
  "hound",
  "lofty",
  "minimp3",
@@ -1345,7 +1346,7 @@ dependencies = [
 [[package]]
 name = "songwalker_core"
 version = "0.1.1"
-source = "git+ssh://git@gitlab.com/clevertree/songwalker-core.git?rev=c4376baa5d961e28d70c197f825f10c4f8158467#c4376baa5d961e28d70c197f825f10c4f8158467"
+source = "git+ssh://git@gitlab.com/clevertree/songwalker-core.git?rev=3546450dcb432eeb32487dbd112e744908ec1214#3546450dcb432eeb32487dbd112e744908ec1214"
 dependencies = [
  "ariadne",
  "cc",
