@@ -487,7 +487,15 @@ fn play_length(bytes: &[u8], seconds: Option<f64>, tagged: Option<u32>) -> Resul
     if let Some(tagged) = tagged {
         return Ok(f64::from(tagged).clamp(0.05, 600.0));
     }
-    songwalker_core::chip::song_seconds(bytes, 1).map(|value| value.clamp(0.05, 600.0))
+    songwalker_core::chip::song_seconds(bytes, 1)
+        .map(|value| value.clamp(0.05, 600.0))
+        .or_else(|_| {
+            if cfg!(target_arch = "wasm32") {
+                Ok(20.0)
+            } else {
+                Err("Could not read the SPC playback length".into())
+            }
+        })
 }
 
 fn emit_archive(

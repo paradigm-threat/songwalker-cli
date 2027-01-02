@@ -79,14 +79,39 @@ pub fn convert_logged(
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static PROVIDED_VOICES: std::cell::RefCell<Option<Vec<(String, Vec<f32>)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Browser chip playback renders isolated voices and hands the audio to the converter.
+#[cfg(target_arch = "wasm32")]
+pub fn provide_isolated_voices(voices: Vec<(String, Vec<f32>)>) {
+    PROVIDED_VOICES.with(|slot| *slot.borrow_mut() = Some(voices));
+}
+
 fn transcribe_voices(bytes: &[u8], track: u32, seconds: f64) -> Result<Vec<VoiceScore>, String> {
-    let rendered = songwalker_core::chip::render_isolated_voices(bytes, track, seconds, LISTEN_HZ)?;
+    let rendered = isolated_voices(bytes, track, seconds)?;
     let mut voices = Vec::new();
     for (index, (label, pcm)) in rendered.into_iter().enumerate() {
         let name = voice_id(&label, index);
         voices.push(transcribe_one(&name, &label, &pcm));
     }
     Ok(voices)
+}
+
+fn isolated_voices(bytes: &[u8], track: u32, seconds: f64) -> Result<Vec<(String, Vec<f32>)>, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (bytes, track, seconds);
+        return PROVIDED_VOICES.with(|slot| {
+            slot.borrow_mut()
+                .take()
+                .ok_or_else(|| "Isolated chip voices were not rendered before conversion".to_string())
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    songwalker_core::chip::render_isolated_voices(bytes, track, seconds, LISTEN_HZ)
 }
 
 fn transcribe_one(name: &str, label: &str, pcm: &[f32]) -> VoiceScore {
