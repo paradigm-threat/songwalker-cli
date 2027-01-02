@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "songwalker_core"
 version = "0.1.1"
-source = "git+ssh://git@gitlab.com/clevertree/songwalker-core.git?rev=3546450dcb432eeb32487dbd112e744908ec1214#3546450dcb432eeb32487dbd112e744908ec1214"
+source = "git+ssh://git@gitlab.com/clevertree/songwalker-core.git?rev=91eedf3585ac7aeda74a7c0e2a7bd2cd9df72156#91eedf3585ac7aeda74a7c0e2a7bd2cd9df72156"
 dependencies = [
  "ariadne",
  "cc",

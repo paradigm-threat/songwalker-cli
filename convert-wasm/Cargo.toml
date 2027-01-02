@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-songwalker_core = { git = "ssh://git@gitlab.com/clevertree/songwalker-core.git", rev = "3546450dcb432eeb32487dbd112e744908ec1214" }
+songwalker_core = { git = "ssh://git@gitlab.com/clevertree/songwalker-core.git", rev = "91eedf3585ac7aeda74a7c0e2a7bd2cd9df72156" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sha2 = "0.10"
