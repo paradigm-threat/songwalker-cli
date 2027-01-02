@@ -81,11 +81,22 @@ pub fn convert_bytes(
     Err("Upload an SPC, SPC2, NSF, NSFe, GBS, VGM, HES, KSS, SAP, AY, or GYM file".into())
 }
 
+pub fn list_named(bytes: &[u8], name: &str) -> Result<Vec<String>, String> {
+    list_bytes(bytes, &name.to_ascii_lowercase())
+}
+
 fn list_bytes(bytes: &[u8], name: &str) -> Result<Vec<String>, String> {
     if bytes.starts_with(b"NESM") || bytes.starts_with(b"NSFE") || name.ends_with(".nsf") || name.ends_with(".nsfe") {
         return nsf::list_songs(bytes);
     }
-    let count = songwalker_core::chip::track_count(bytes)? as usize;
+    if bytes.starts_with(b"KSPC") || name.ends_with(".sp2") {
+        return spc2::list_songs(bytes);
+    }
+    let count = match songwalker_core::chip::track_count(bytes) {
+        Ok(count) => count as usize,
+        Err(_) if cfg!(target_arch = "wasm32") => 1,
+        Err(error) => return Err(error),
+    };
     Ok((1..=count.max(1)).map(|index| format!("Song {index}")).collect())
 }
 
